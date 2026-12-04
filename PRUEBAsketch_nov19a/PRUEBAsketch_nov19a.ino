@@ -1,0 +1,490 @@
+
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <math.h>
+
+// Datos de la red WiFi
+const char* ssid = "AE3";
+const char* password = "";
+
+// Servidor MQTT
+const char* mqtt_server = "broker.hivemq.com";
+const int mqtt_port = 1883;
+
+// Temas MQTT del panel
+const char* topicCO = "/smb/217/115/";
+const char* topicAire = "/smb/217/542/";
+const char* topicGraficoCO = "/smb/217/358/";
+const char* topicGraficoAire = "/smb/217/032/";
+
+// Comunicacion WiFi y MQTT
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+// Pines de los sensores
+#define PIN_MQ7 35
+#define PIN_MQ135 34
+
+// Dimensiones de la pantalla OLED
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+  &Wire,
+  -1
+);
+
+// Bitmap del instituto de 128 x 64
+// Se reconstruye en memoria al iniciar
+uint8_t logoInstituto[1024];
+
+// Datos centrales del logo proporcionado
+// Las franjas superior e inferior son blancas
+const uint8_t logoCentral[] PROGMEM = {
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x06,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x0e,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x04,0x10,0x00,0x03,0x8c,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x04,0x20,0x00,0x03,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x08,0x41,0x80,0x0f,0xdc,
+  0x7e,0x37,0xbc,0x7f,0x07,0xe1,0xf0,0x00,
+  0x00,0x00,0x00,0x10,0x06,0x20,0x0f,0xdc,
+  0xfe,0x7f,0xfe,0x7f,0x8f,0xf3,0xf0,0x00,
+  0x00,0x00,0x00,0x00,0x04,0x20,0x06,0x19,
+  0xc6,0x73,0xcc,0xe3,0x9c,0x73,0x00,0x00,
+  0x00,0x00,0x0e,0x00,0x00,0x00,0x0e,0x39,
+  0xce,0x63,0x8c,0xc1,0xb8,0x73,0x80,0x00,
+  0x00,0x00,0x00,0x07,0x80,0xf0,0x0c,0x33,
+  0xfe,0xe3,0x1c,0xc3,0xb0,0x63,0x80,0x00,
+  0x00,0x00,0x00,0x30,0x20,0x80,0x0c,0x33,
+  0x80,0xc7,0x19,0xc3,0x30,0x61,0xc0,0x00,
+  0x00,0x00,0x00,0xc0,0x00,0x08,0x1c,0x73,
+  0x00,0xc7,0x39,0xc7,0x30,0xe1,0xc0,0x00,
+  0x00,0x00,0x61,0x00,0x00,0x10,0x1c,0x73,
+  0x81,0xc6,0x39,0xce,0x39,0xc1,0xc0,0x00,
+  0x00,0x01,0xc2,0x00,0x00,0x00,0x1e,0x63,
+  0xf9,0x8e,0x33,0xfe,0x3f,0x9f,0x80,0x00,
+  0x00,0x00,0x04,0x00,0x00,0x70,0x1e,0x61,
+  0xf1,0x84,0x33,0x38,0x1e,0x0f,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x18,0x00,0x00,
+  0x00,0x00,0x00,0x03,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x07,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00,
+  0x7f,0xff,0xff,0xff,0xfb,0xff,0xff,0xff,
+  0xff,0xff,0xff,0x0e,0x00,0x00,0x00,0x30,
+  0x7f,0xff,0xff,0xff,0xf9,0xff,0xff,0xff,
+  0xff,0xff,0xfe,0x08,0x00,0x00,0x00,0x00,
+  0x7f,0xff,0xff,0xff,0xf3,0xff,0xff,0xff,
+  0xff,0xff,0xfe,0x00,0x00,0x00,0x04,0x80,
+  0xff,0xff,0xff,0xff,0xf3,0xef,0xfb,0xf3,
+  0xfd,0xfc,0x7c,0x00,0x00,0x00,0x08,0x20,
+  0xf0,0x00,0x70,0x3c,0x03,0x03,0x82,0x00,
+  0xe0,0x70,0x3c,0x12,0x00,0x00,0x08,0x00,
+  0xf0,0x00,0x63,0x18,0xe7,0x39,0x86,0x10,
+  0xc6,0x33,0xfc,0x06,0x00,0x00,0x00,0x01,
+  0xf3,0x9c,0xc7,0x19,0xe6,0x79,0x1e,0x39,
+  0x8e,0x33,0xf8,0x08,0x00,0x00,0x01,0x81,
+  0xe3,0x9c,0xcf,0x13,0xc4,0x01,0x3e,0x79,
+  0x9e,0x31,0xf8,0x10,0x00,0x00,0x40,0x03,
+  0xe7,0x1c,0x8f,0x23,0xcc,0xff,0x3c,0xf1,
+  0x1e,0x78,0xf8,0x00,0x00,0x01,0x82,0x03,
+  0xe7,0x39,0x9f,0x27,0x8c,0xfe,0x7c,0xf3,
+  0x3c,0x78,0xf0,0x0d,0x10,0x06,0x02,0x03,
+  0xcf,0x39,0x9e,0x63,0x8c,0xfe,0x78,0xf3,
+  0x1c,0xf8,0xf0,0x02,0x07,0x38,0x00,0x07,
+  0xce,0x71,0x80,0xe0,0x1c,0x0e,0x79,0xe3,
+  0x81,0x81,0xe0,0x02,0x00,0x00,0x70,0x07,
+  0x8e,0x73,0xc1,0xf0,0x9e,0x0c,0x79,0xe7,
+  0xc7,0xc3,0xe0,0x04,0x00,0x00,0x00,0x07,
+  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+  0xff,0xff,0xe0,0x01,0x80,0x00,0x80,0x07,
+  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+  0xff,0xff,0xc0,0x01,0x04,0x1c,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x4c,0x24,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x0b,0x00,0x00
+};
+
+// Reconstruye el bitmap completo
+void prepararLogo() {
+
+  // Fondo blanco de 128 x 64
+  memset(logoInstituto, 0xFF, sizeof(logoInstituto));
+
+  // Zona central negra
+  memset(logoInstituto + 176, 0x00, 656);
+
+  // Copia los datos centrales
+  const size_t inicio = 176;
+  const size_t cantidad = min(
+    sizeof(logoCentral),
+    sizeof(logoInstituto) - inicio
+  );
+
+  memcpy_P(
+    logoInstituto + inicio,
+    logoCentral,
+    cantidad
+  );
+}
+
+// Centra textos horizontalmente
+void textoCentrado(const char* texto, int y) {
+
+  int16_t x1, y1;
+  uint16_t ancho, alto;
+
+  display.getTextBounds(
+    texto, 0, y, &x1, &y1, &ancho, &alto
+  );
+
+  display.setCursor(
+    (SCREEN_WIDTH - ancho) / 2, y
+  );
+
+  display.print(texto);
+}
+
+// Muestra el logo durante 15 segundos
+void mostrarLogo() {
+
+  display.clearDisplay();
+
+  display.drawBitmap(
+    0, 0,
+    logoInstituto,
+    128, 64,
+    SSD1306_WHITE
+  );
+
+  display.display();
+
+  delay(15000);
+}
+
+// Muestra el mensaje de inicio centrado
+void mostrarInicio() {
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+
+  textoCentrado("INICIANDO", 23);
+  textoCentrado("SENSORES", 35);
+
+  display.display();
+}
+
+// Referencia experimental del MQ7
+const float ADC_REFERENCIA_MQ7 = 343.0;
+
+// Equivalencia supuesta para CO
+// No es una calibracion real
+const float PPM_REFERENCIA = 2.0;
+
+// Sensibilidad experimental del MQ135
+const float SENSIBILIDAD_MQ135 = 0.30;
+
+// Referencia inicial del MQ135
+float referenciaMQ135 = 0;
+float lecturaFiltradaMQ135 = 0;
+
+// Temporizadores de comunicacion
+unsigned long ultimoEnvio = 0;
+unsigned long ultimoIntentoMQTT = 0;
+unsigned long ultimoIntentoWiFi = 0;
+
+const unsigned long INTERVALO_ENVIO = 2000;
+const unsigned long INTERVALO_RECONEXION = 5000;
+
+// Calcula el promedio de 20 lecturas
+float leerPromedio(int pin) {
+
+  long suma = 0;
+
+  for (int i = 0; i < 20; i++) {
+    suma += analogRead(pin);
+    delay(5);
+  }
+
+  return suma / 20.0;
+}
+
+// Inicia o recupera la conexion WiFi
+void conectarWiFi() {
+
+  Serial.println("Conectando WiFi...");
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+
+  ultimoIntentoWiFi = millis();
+}
+
+// Conecta la ESP32 al servidor MQTT
+void conectarMQTT() {
+
+  if (WiFi.status() != WL_CONNECTED ||
+      client.connected()) {
+    return;
+  }
+
+  String clientId = "ESP32-STEAMakers-";
+  clientId += WiFi.macAddress();
+  clientId.replace(":", "");
+
+  if (client.connect(clientId.c_str())) {
+
+    Serial.println("MQTT CONECTADO");
+
+  } else {
+
+    Serial.print("ERROR MQTT: ");
+    Serial.println(client.state());
+  }
+}
+
+// Publica las mediciones en el panel MQTT
+void publicarMQTT(float ppmCO, float calidadAire) {
+
+  if (!client.connected()) {
+    return;
+  }
+
+  char mensajeCO[20];
+  char mensajeAire[20];
+
+  snprintf(
+    mensajeCO,
+    sizeof(mensajeCO),
+    "%.2f",
+    ppmCO
+  );
+
+  snprintf(
+    mensajeAire,
+    sizeof(mensajeAire),
+    "%.1f",
+    calidadAire
+  );
+
+  // Envia CO al numero y al grafico
+  client.publish(topicCO, mensajeCO);
+  client.publish(topicGraficoCO, mensajeCO);
+
+  // Envia aire al numero y al grafico
+  client.publish(topicAire, mensajeAire);
+  client.publish(topicGraficoAire, mensajeAire);
+
+  Serial.println("Datos enviados por MQTT");
+}
+
+void setup() {
+
+  // Inicia el monitor serie
+  Serial.begin(115200);
+
+  // Configura las entradas analogicas
+  analogReadResolution(12);
+  analogSetPinAttenuation(PIN_MQ7, ADC_11db);
+  analogSetPinAttenuation(PIN_MQ135, ADC_11db);
+
+  // Inicia la pantalla OLED
+  Wire.begin(21, 22);
+
+  if (!display.begin(
+      SSD1306_SWITCHCAPVCC, 0x3C)) {
+
+    Serial.println("ERROR OLED");
+
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+
+  // Prepara y muestra el logo
+  prepararLogo();
+  mostrarLogo();
+
+  // Muestra el mensaje de inicio
+  mostrarInicio();
+
+  // Configura el servidor MQTT
+  client.setServer(mqtt_server, mqtt_port);
+
+  // Inicia la conexion WiFi
+  conectarWiFi();
+
+  // Espera de estabilizacion inicial
+  // No sustituye el calentamiento real
+  delay(60000);
+
+  // Obtiene la referencia del MQ135
+  float suma = 0;
+
+  for (int i = 0; i < 60; i++) {
+
+    suma += leerPromedio(PIN_MQ135);
+    delay(50);
+  }
+
+  referenciaMQ135 = suma / 60.0;
+  lecturaFiltradaMQ135 = referenciaMQ135;
+
+  Serial.print("Referencia MQ135: ");
+  Serial.println(referenciaMQ135);
+
+  Serial.println("SENSORES INICIADOS");
+}
+
+void loop() {
+
+  // Comprueba la conexion WiFi
+  if (WiFi.status() != WL_CONNECTED) {
+
+    if (millis() - ultimoIntentoWiFi >=
+        INTERVALO_RECONEXION) {
+
+      conectarWiFi();
+    }
+
+  } else {
+
+    // Recupera MQTT si se desconecta
+    if (!client.connected()) {
+
+      if (millis() - ultimoIntentoMQTT >=
+          INTERVALO_RECONEXION) {
+
+        ultimoIntentoMQTT = millis();
+        conectarMQTT();
+      }
+    }
+
+    // Mantiene activa la conexion MQTT
+    if (client.connected()) {
+      client.loop();
+    }
+  }
+
+  // Actualiza las mediciones cada 2 segundos
+  if (millis() - ultimoEnvio < INTERVALO_ENVIO) {
+    delay(10);
+    return;
+  }
+
+  ultimoEnvio = millis();
+
+  // Lee los sensores
+  float adcMQ7 = leerPromedio(PIN_MQ7);
+  float adcMQ135 = leerPromedio(PIN_MQ135);
+
+  // Calcula una estimacion simulada de CO
+  float ppmCO =
+    (adcMQ7 / ADC_REFERENCIA_MQ7)
+    * PPM_REFERENCIA;
+
+  // Suaviza los cambios del MQ135
+  lecturaFiltradaMQ135 =
+    lecturaFiltradaMQ135 * 0.8 +
+    adcMQ135 * 0.2;
+
+  // Calcula el porcentaje experimental
+  float calidadAire = NAN;
+
+  if (referenciaMQ135 > 0) {
+
+    float aumento =
+      lecturaFiltradaMQ135 - referenciaMQ135;
+
+    aumento = max(0.0f, aumento);
+
+    calidadAire = 100.0 -
+      (aumento /
+      (referenciaMQ135 * SENSIBILIDAD_MQ135))
+      * 100.0;
+
+    calidadAire = constrain(
+      calidadAire, 0.0f, 100.0f
+    );
+  }
+
+  // Muestra las lecturas en el monitor serie
+  Serial.print("MQ7 ADC: ");
+  Serial.print(adcMQ7, 0);
+
+  Serial.print(" | CO estimado: ");
+  Serial.print(ppmCO, 2);
+
+  Serial.print(" | MQ135 ADC: ");
+  Serial.print(adcMQ135, 0);
+
+  Serial.print(" | Calidad del aire: ");
+  Serial.println(calidadAire, 0);
+
+  // Envia las mediciones al panel MQTT
+  if (isfinite(calidadAire)) {
+    publicarMQTT(ppmCO, calidadAire);
+  }
+
+  // Limpia la pantalla OLED
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+
+  // Titulo principal centrado
+  textoCentrado("MONITOR DE GASES", 0);
+
+  display.drawLine(
+    0, 12, 127, 12, SSD1306_WHITE
+  );
+
+  // Muestra el valor de CO
+  display.setCursor(0, 19);
+  display.print("CO: ");
+  display.print(ppmCO, 2);
+  display.println(" ppm");
+
+  // Muestra la calidad del aire
+  display.setCursor(0, 35);
+  display.println("CALIDAD DEL AIRE:");
+
+  display.setCursor(0, 45);
+
+  if (isfinite(calidadAire)) {
+    display.print(calidadAire, 0);
+    display.println("%");
+  } else {
+    display.println("SIN REFERENCIA");
+  }
+
+  // Muestra las lecturas ADC
+  display.setCursor(0, 55);
+  display.print("ADC7:");
+  display.print(adcMQ7, 0);
+
+  display.print(" 135:");
+  display.print(adcMQ135, 0);
+
+  // Actualiza la pantalla OLED
+  display.display();
+}
